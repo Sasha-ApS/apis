@@ -4,13 +4,12 @@ syntax = "proto3";
 
 package sasha.common.public;
 
-option java_package = "eu.sasha.common.pub";
+import "google/protobuf/wrappers.proto";
+import "sasha/common/public/share_state.proto";
+
 option java_multiple_files = true;
 option java_outer_classname = "GuidanceProto";
-
-import "google/protobuf/wrappers.proto";
-
-import "sasha/common/public/share_state.proto";
+option java_package = "eu.sasha.common.pub";
 
 // SASHA-evaluated distribution guidance for a found signature.
 //
@@ -68,8 +67,9 @@ message Guidance {
   // Optional. Human-readable explanation of the verdict, e.g.
   // "Only allowed on example.com".
   //
-  // Populated at the server's discretion, typically when `advice` is
-  // `ADVICE_NOT_ALLOWED` or `ADVICE_INCONCLUSIVE`. For developer convenience
+  // SASHA does not set this field today; do not rely on it being present.
+  // When set, it typically explains `ADVICE_NOT_ALLOWED` or
+  // `ADVICE_INCONCLUSIVE`, and it is for developer convenience
   // only: English, not localized, and the wording is not stable across
   // releases — never parse or branch on it; use `advice` and `share_state`
   // for program logic. The text may name domains from the Record's allowed

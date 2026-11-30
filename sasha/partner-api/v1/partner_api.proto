@@ -29,21 +29,27 @@ import "sasha/partner-api/v1/job.proto";
 // The service RPCs may return the following errors:
 //
 // - **Token expired**
-//   If the provided token is expired, the service returns an "UNAUTHENTICATED"
-//   status code with the message starting with "Token expired".
+//   If the token is expired, the service returns an "UNAUTHENTICATED" status
+//   code with a `google.rpc.ErrorInfo` detail whose reason is "TOKEN_EXPIRED"
+//   and whose domain is "partner-api.sasha.eu".
+//   Obtain a new token and retry the call.
 //
 // - **Token not provided**
 //   If the token is not provided in the "Authorization" metadata, the service
-//   returns an "UNAUTHENTICATED" status code with the message starting with
-//   "Token not provided".
+//   returns an "UNAUTHENTICATED" status code.
 //
 // - **Invalid token**
 //   If the provided token is invalid, the service returns an "UNAUTHENTICATED"
 //   status code with the message starting with "Invalid token".
 //
-// - **Other authorization issues**
-//   The service may return an "UNAUTHENTICATED" status code for other
-//   authorization issues.
+// - **Insufficient permissions**
+//   If the token does not grant the required permission for the called RPC,
+//   the service returns a "PERMISSION_DENIED" status code.
+//
+// A reason named in parentheses in an RPC's `# Errors` section is sent as a
+// `google.rpc.ErrorInfo` with domain `partner-api.sasha.eu` in the standard
+// `grpc-status-details-bin` trailer. Treat a reason you do not recognize as
+// the general case of its status code.
 //
 // ## Validation failures
 //
@@ -64,10 +70,11 @@ import "sasha/partner-api/v1/job.proto";
 //   Machine-readable cause, and the only part of a violation to branch on. One
 //   of `INVALID_FORMAT`, `UNSUPPORTED_SCHEME`, `FORBIDDEN_USERINFO`,
 //   `FORBIDDEN_HOST`, `TOO_LONG`, `TOO_MANY`, `INVALID_CHARACTERS`,
-//   `UNKNOWN_VALUE`, `NOT_ALLOWED_HERE`, `EXACTLY_ONE_REQUIRED`, `EMPTY` or
-//   `INVALID_PATTERN`. The set is closed but may be extended, so treat an
-//   unrecognized value as a generic validation failure rather than failing
-//   hard. What each value means is documented at
+//   `UNKNOWN_VALUE`, `OUT_OF_RANGE`, `NOT_ALLOWED_HERE`,
+//   `EXACTLY_ONE_REQUIRED`, `EMPTY` or `INVALID_PATTERN`. The set is closed
+//   but may be extended, so treat an unrecognized value as a generic
+//   validation failure rather than failing hard. What each value means is
+//   documented at
 //   https://developer.sasha.eu/partner-api/concepts/error-handling.
 //
 // - `description`
@@ -115,6 +122,30 @@ service PartnerAPI {
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
+  //
+  // # Errors
+  //
+  // - `INVALID_ARGUMENT`: `media_url` is missing or not a URL SASHA fetches,
+  //   `media_mime_type` is not supported, the Record is invalid (see
+  //   "Validation failures" on the service), no media type is given and the
+  //   server's response does not name one, or the media could not be
+  //   downloaded. No job was created. Not retryable, except a failed download,
+  //   which can be retried once.
+  // - `PERMISSION_DENIED`: the media is a video and the partner is not granted
+  //   video embedding. Not retryable.
+  // - `RESOURCE_EXHAUSTED`: the media is a video and the partner already has
+  //   as many video jobs in progress as it is allowed. No job was created.
+  //   Retry once one of those jobs has finished.
+  // - `UNAVAILABLE` (`MEDIA_STAGING_FULL`): the media is an image, and SASHA is
+  //   holding as much submitted media as it can until jobs already accepted
+  //   finish processing. A video submitted by URL is never refused this way.
+  //   The request is valid and no job was created, so sending the same request
+  //   again cannot create a second job. Retry after the number of seconds in
+  //   the `retry-after` trailer.
+  // - `UNAVAILABLE`: a temporary failure. The job may already have been
+  //   created, so a retry can create a second job and register a second
+  //   Signature. Retry only if that is acceptable.
+  // - `INTERNAL`: a SASHA fault. Not retryable.
   rpc EmbedSignatureFromURL(EmbedSignatureFromURLRequest)
       returns (EmbedSignatureFromURLResponse) {}
 
@@ -123,6 +154,24 @@ service PartnerAPI {
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
+  //
+  // # Errors
+  //
+  // - `INVALID_ARGUMENT`: no media data or no media type was sent, the chunks
+  //   name different media types, the media type is not supported, the media
+  //   is larger than the size limit, the stream holds more messages than one
+  //   per KiB of the size limit, or the Record is invalid (see "Validation
+  //   failures" on the service). No job was created. Not retryable.
+  // - `UNAVAILABLE` (`MEDIA_STAGING_FULL`): the media is an image, and SASHA is
+  //   holding as much submitted media as it can until jobs already accepted
+  //   finish processing. A video submitted by URL is never refused this way.
+  //   The request is valid and no job was created, so sending the same request
+  //   again cannot create a second job. Retry after the number of seconds in
+  //   the `retry-after` trailer.
+  // - `UNAVAILABLE`: a temporary failure. The job may already have been
+  //   created, so a retry can create a second job and register a second
+  //   Signature. Retry only if that is acceptable.
+  // - `INTERNAL`: a SASHA fault. Not retryable.
   rpc EmbedSignatureFromData(stream EmbedSignatureFromDataRequest)
       returns (EmbedSignatureFromDataResponse) {}
 
@@ -135,6 +184,29 @@ service PartnerAPI {
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
+  //
+  // # Errors
+  //
+  // - `INVALID_ARGUMENT`: `media_url` is missing or not a URL SASHA fetches,
+  //   `media_mime_type` is not supported, no media type is given and the
+  //   server's response does not name one, or the media could not be
+  //   downloaded. No job was created. Not retryable, except a failed download,
+  //   which can be retried once.
+  // - `PERMISSION_DENIED`: the media is a video and the partner is not granted
+  //   video lookup. Not retryable.
+  // - `RESOURCE_EXHAUSTED`: the media is a video and the partner already has
+  //   as many video jobs in progress as it is allowed. No job was created.
+  //   Retry once one of those jobs has finished.
+  // - `UNAVAILABLE` (`MEDIA_STAGING_FULL`): the media is an image, and SASHA is
+  //   holding as much submitted media as it can until jobs already accepted
+  //   finish processing. A video submitted by URL is never refused this way.
+  //   The request is valid and no job was created, so sending the same request
+  //   again cannot create a second job. Retry after the number of seconds in
+  //   the `retry-after` trailer.
+  // - `UNAVAILABLE`: a temporary failure. The job may already have been
+  //   created, so a retry can create a second job. Retry only if that is
+  //   acceptable.
+  // - `INTERNAL`: a SASHA fault. Not retryable.
   rpc LookupSignatureFromURL(LookupSignatureFromURLRequest)
       returns (LookupSignatureFromURLResponse) {}
 
@@ -143,6 +215,23 @@ service PartnerAPI {
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
+  //
+  // # Errors
+  //
+  // - `INVALID_ARGUMENT`: no media data or no media type was sent, the chunks
+  //   name different media types, the media type is not supported, the media
+  //   is larger than the size limit, or the stream holds more messages than
+  //   one per KiB of the size limit. No job was created. Not retryable.
+  // - `UNAVAILABLE` (`MEDIA_STAGING_FULL`): the media is an image, and SASHA is
+  //   holding as much submitted media as it can until jobs already accepted
+  //   finish processing. A video submitted by URL is never refused this way.
+  //   The request is valid and no job was created, so sending the same request
+  //   again cannot create a second job. Retry after the number of seconds in
+  //   the `retry-after` trailer.
+  // - `UNAVAILABLE`: a temporary failure. The job may already have been
+  //   created, so a retry can create a second job. Retry only if that is
+  //   acceptable.
+  // - `INTERNAL`: a SASHA fault. Not retryable.
   rpc LookupSignatureFromData(stream LookupSignatureFromDataRequest)
       returns (LookupSignatureFromDataResponse) {}
 
@@ -224,16 +313,38 @@ service PartnerAPI {
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
-  rpc GetJob(GetJobRequest) returns (Job) {}
+  rpc GetJob(GetJobRequest) returns (Job) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
-  // Lists all jobs.
+  // Lists the calling partner's recent jobs, newest first, one page at a time.
+  //
+  // Results are paginated. Page through with `page_token` until a response
+  // comes back without `next_page_token`.
   //
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
   // passed in the "Authorization" metadata with the format `Bearer <token>`.
-  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {}
+  //
+  // # Errors
+  //
+  // - `INVALID_ARGUMENT` (`PAGE_TOKEN_INVALID`): `page_token` is malformed
+  //   or was not returned as `next_page_token`. Not retryable; start again
+  //   without `page_token`.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
-  // Watches a job by its ID waiting for the job to be completed.
+  // Streams the state of a job until it finishes.
+  //
+  // The stream sends the job's current state first, then the job each time it
+  // changes. It closes after sending the job in `STATUS_COMPLETED` or
+  // `STATUS_FAILED`.
+  //
+  // The stream can also end before the job finishes, for example on a network
+  // break or when the call reaches the server's time limit for one call. Call
+  // `WatchJob` again to go on watching: it only reads the job, so calling it
+  // again is safe.
   //
   // **Authentication required:**
   // Bearer token issued by `PartnerAPI.AuthenticateWithClientCredential`,
@@ -279,6 +390,13 @@ message EmbedSignatureFromURLRequest {
   // - `image/jpeg`
   // - `image/png`
   // - `image/webp`
+  // - `video/mp4`
+  // - `video/quicktime`
+  // - `application/mxf`
+  //
+  // The protected video keeps the input's container, MP4, MOV or MXF, e.g.
+  // MXF for an XDCAM MXF input, and MOV with DNxHR video for a ProRes MOV
+  // input.
   //
   // For the most up-to-date list of supported formats and other media
   // constraints, see the Supported Formats reference:
@@ -326,6 +444,8 @@ message EmbedSignatureFromDataRequest {
   // For the most up-to-date list of supported formats and other media
   // constraints, see the Supported Formats reference:
   // https://developer.sasha.eu/partner-api/api-reference/supported-formats
+  //
+  // Video is not accepted inline; submit it by URL.
   string media_mime_type = 2;
 
   // Optional. A Record to attach to the resulting signature. Validated at
@@ -358,6 +478,9 @@ message LookupSignatureFromURLRequest {
   // - `image/jpeg`
   // - `image/png`
   // - `image/webp`
+  // - `video/mp4`
+  // - `video/quicktime`
+  // - `application/mxf`
   //
   // For the most up-to-date list of supported formats and other media
   // constraints, see the Supported Formats reference:
@@ -404,6 +527,8 @@ message LookupSignatureFromDataRequest {
   // For the most up-to-date list of supported formats and other media
   // constraints, see the Supported Formats reference:
   // https://developer.sasha.eu/partner-api/api-reference/supported-formats
+  //
+  // Video is not accepted inline; submit it by URL.
   string media_mime_type = 2;
 
   // Optional. The context in which the media was found, used to evaluate the
@@ -505,9 +630,35 @@ message WatchJobResponse {
 // ----------------------------------------------------------------------------
 
 message ListJobsRequest {
-  // Empty message for future extensibility.
+  // Optional. Maximum number of jobs per page. At most 100; a larger value is
+  // clamped to 100.
+  //
+  // When not set or 0, uses 50.
+  optional uint32 page_size = 1;
+
+  // Optional. Pagination cursor returned as `next_page_token` by a previous
+  // response. The token is opaque.
+  //
+  // When not set, the first page is returned.
+  optional string page_token = 2;
 }
 
 message ListJobsResponse {
+  // Required. The jobs of this page: recent jobs submitted by the calling
+  // partner, each with its current status. Empty when the partner has no
+  // recent jobs.
+  //
+  // Jobs are ordered by `job_id` descending, which puts the most recently
+  // created jobs first.
+  //
+  // The list is not a snapshot. A job created during a walk can appear on a
+  // later page or be missed. A job that stops being recent during a walk is
+  // left out of the pages after that.
   repeated Job jobs = 1;
+
+  // Optional. Cursor for the next page, to be sent back as `page_token`.
+  //
+  // A page can hold fewer jobs than `page_size`, or none, and still have a
+  // next page. When not set, no further pages exist.
+  optional string next_page_token = 2;
 }

@@ -11,8 +11,22 @@ import "sasha/common/public/guidance.proto";
 import "sasha/common/public/record.proto";
 import "sasha/common/public/signature_id.proto";
 
+// An asynchronous embed or lookup operation on one media file.
+//
+// Submitting an embed or lookup request creates a Job and returns it with
+// status `STATUS_PENDING`. The job is then processed in the background and
+// ends as either `STATUS_COMPLETED`, with its result fields populated, or
+// `STATUS_FAILED`, with `error` populated. Both are final: the status does not
+// change again once it has left `STATUS_PENDING`.
+//
+// A successful submit only means the job was accepted, so always check
+// `status` before reading the result.
 message Job {
+  // The operation the job performs. It names the operation, not the kind of
+  // media: an image and a video embed are both `TYPE_EMBED_SIGNATURE`.
   enum Type {
+    // Unused. Default unspecified value when the field is not set. Proto3
+    // requires first enum to be 0.
     TYPE_UNSPECIFIED = 0;
 
     // The job is for embedding a SASHA Signature into a new media content.
@@ -23,6 +37,8 @@ message Job {
     TYPE_LOOKUP_SIGNATURE = 2;
   }
 
+  // Where the job stands. A job starts as `STATUS_PENDING` and moves once, to
+  // `STATUS_COMPLETED` or `STATUS_FAILED`.
   enum Status {
     // Unused. Default unspecified value when the field is not set. Proto3
     // requires first enum to be 0.
@@ -38,8 +54,17 @@ message Job {
     STATUS_FAILED = 4;
   }
 
+  // Why a job failed. Present on a job whose status is `STATUS_FAILED`.
+  //
+  // `code` is for the integration to act on and `message` is for the
+  // developer to read. `CODE_INTERNAL` is worth retrying by submitting a new
+  // job. The `CODE_IMAGE_*` codes describe the input image, so the same image
+  // fails the same way again.
   message Error {
+    // The reason a job failed.
     enum Code {
+      // Unused. Default unspecified value when the field is not set. Proto3
+      // requires first enum to be 0.
       CODE_UNSPECIFIED = 0;
 
       // An internal error occurred while processing the job.
@@ -49,20 +74,40 @@ message Job {
       CODE_INTERNAL = 1;
 
       // The input image for the embed job is already protected with SASHA
-      // Signature.
+      // Signature. Returned for image jobs.
       CODE_IMAGE_ALREADY_PROTECTED = 2;
 
-      // The input image is not a valid image. This can happen if the input
-      // image is not a valid image e.g. corrupted or invalid format.
+      // The input image is not a valid image. Returned for image jobs. This
+      // can happen if the input image is not a valid image e.g. corrupted or
+      // invalid format.
       CODE_IMAGE_LOAD_FAILED = 3;
 
-      // The input image is too large. This can happen if the input image is
-      // too large to process.
+      // The input image is too large. Returned for image jobs. This can
+      // happen if the input image is too large to process.
       CODE_IMAGE_TOO_LARGE = 4;
 
-      // The input image is too small. This can happen if the input image is
-      // too small to process.
+      // The input image is too small. Returned for image jobs. This can
+      // happen if the input image is too small to process.
       CODE_IMAGE_TOO_SMALL = 5;
+
+      // The input media could not be loaded. Returned for video jobs; image
+      // jobs return `CODE_IMAGE_LOAD_FAILED`. This can happen if the URL does
+      // not serve the media, the container is corrupted, or the origin does
+      // not support HTTP range requests.
+      CODE_MEDIA_LOAD_FAILED = 6;
+
+      // The input media is too large. Returned for video jobs; image jobs
+      // return `CODE_IMAGE_TOO_LARGE`. The limit applies to the file size in
+      // bytes.
+      CODE_MEDIA_TOO_LARGE = 7;
+
+      // The input media is too long. Returned for video jobs whose duration,
+      // or duration multiplied by bitrate, exceeds the limit.
+      CODE_MEDIA_TOO_LONG = 8;
+
+      // The input media is in a format the job does not support, e.g. a codec
+      // or container other than the documented ones.
+      CODE_UNSUPPORTED_MEDIA_FORMAT = 9;
     }
 
     // Required. Error code.
@@ -72,6 +117,45 @@ message Job {
     //
     // This is a developer-facing error message that should be used to help the
     // developer understand the error and fix it.
+    string message = 2;
+  }
+
+  // Describes something about a job's result that the partner should know
+  // although the job did not fail, e.g. an audio track of the input video that
+  // the output container cannot carry, or a video stream whose frame count in
+  // the output differs from the input.
+  //
+  // A completed embed job lists its warnings in `Job.warnings`. The job still
+  // produced a protected video; each warning names what was left out or what
+  // differs from the input so the partner can decide whether the result is
+  // acceptable.
+  message Warning {
+    // Warning codes. More codes may be added; treat an unknown code as a
+    // warning described by `message` alone.
+    enum Code {
+      // The warning has no more specific code. Read `message` to learn what
+      // was left out or what differs.
+      CODE_UNSPECIFIED = 0;
+
+      // A stream of the input, e.g. an audio, subtitle or data stream or an
+      // additional video stream, could not be carried into the output and
+      // was left out. The protected video was produced. Returned for video
+      // jobs.
+      CODE_STREAM_NOT_PRESERVED = 1;
+
+      // A video stream of the output has a different number of frames than
+      // the input: frames were lost or repeated during protection. The
+      // protected video was produced. `message` names the stream and both
+      // frame counts. Returned for video jobs.
+      CODE_FRAME_COUNT_DIFFERS = 2;
+    }
+
+    // Required. Warning code.
+    Code code = 1;
+
+    // Required. A developer-facing warning message that names what was left
+    // out or what differs, e.g. "Audio stream 2 (opus) could not be carried
+    // into the MP4 output and was left out."
     string message = 2;
   }
 
@@ -110,13 +194,13 @@ message Job {
   // this field is not populated.
   sasha.common.public.SignatureID signature_id = 7;
 
-  // Optional. The Creator ID of the business entity that owns the found
-  // signature.
+  // Optional. The CreatorID of the business entity that owns the signature in
+  // `signature_id`.
   //
-  // This is only populated if the job is completed, the job type is
-  // `TYPE_LOOKUP_SIGNATURE`, and a signature was found — that is, exactly when
-  // `signature_id` is populated. A lookup never reports a signature without its
-  // creator.
+  // Populated exactly when `signature_id` is populated. For job type
+  // `TYPE_EMBED_SIGNATURE`, this is the CreatorID of the Partner that submitted
+  // the job. For job type `TYPE_LOOKUP_SIGNATURE`, this is the CreatorID of the
+  // found signature's owner.
   google.protobuf.UInt32Value creator_id = 10;
 
   // Optional. SASHA-evaluated distribution guidance for the found signature.
@@ -143,6 +227,14 @@ message Job {
   // fetched later even though `guidance` remains. The owning creator can read
   // its full Record durably via `GetSignatureRecord`.
   sasha.common.public.Record record = 12;
+
+  // Optional. What the job left out of its result, or where the result differs
+  // from the input, without failing.
+  //
+  // Populated only when the job is completed and the job type is
+  // `TYPE_EMBED_SIGNATURE`. Empty when there is nothing to report. A failed job
+  // reports its cause in `error` instead.
+  repeated Warning warnings = 13;
 
   // Required. The date and time the job was created.
   google.protobuf.Timestamp created_at = 8;

@@ -4,14 +4,14 @@ syntax = "proto3";
 
 package sasha.common.public;
 
-option java_package = "eu.sasha.common.pub";
-option java_multiple_files = true;
-option java_outer_classname = "RecordProto";
-
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/wrappers.proto";
-import "sasha/common/public/share_state.proto";
 import "sasha/common/public/field_value.proto";
+import "sasha/common/public/share_state.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "RecordProto";
+option java_package = "eu.sasha.common.pub";
 
 // A Record attaches creator-declared distribution intent, display metadata,
 // and content provenance (a C2PA manifest store) to a signature.
@@ -19,15 +19,21 @@ import "sasha/common/public/field_value.proto";
 // # Visibility
 //
 // A lookup always returns coarse `Guidance` (evaluated server-side). It may
-// additionally return a field-filtered Record. Fields are private by default;
-// disclosure has four tiers: the owning creator receives the full Record, a
-// creator the owner has granted access to receives the granted fields, any
-// field the owner has marked public is returned to every looker, and a looker
-// with neither a grant nor a public field receives no Record. The full Record
-// is always readable by its owning creator (see `GetSignatureRecord`).
+// additionally return a field-filtered Record. Fields are private by default,
+// and what a looker receives depends on who it is:
+//
+// - The owning creator receives the full Record.
+// - Another creator receives the fields the owner has marked public together
+//   with the fields the owner has granted to that creator. Distribution
+//   fields are disclosed like any other field once public or granted.
+// - Any other looker, including a creator with neither a public nor a
+//   granted field, receives no Record, only `Guidance`.
+//
+// The full Record is always readable by its owning creator (see
+// `GetSignatureRecord`).
 //
 // Marking a field public is a deliberate, per-field opt-in and is effectively
-// irreversible: once a value is returned to an arbitrary looker it is out,
+// irreversible: once a value is returned to any other creator it is out,
 // though the owner can stop disclosing it going forward.
 //
 // # Consistency rules (enforced on write)
@@ -41,8 +47,8 @@ import "sasha/common/public/field_value.proto";
 //   restriction first and add the conditions as they become known
 //   (progressive disclosure).
 // - Every `custom_fields` key must be one the creator may currently write:
-//   declared in the creator's record-access policy, still open for writing,
-//   and with the declared type matching the supplied value kind.
+//   declared for the creator, still open for writing, and with the declared
+//   type matching the supplied value kind.
 //
 // Contradictory combinations are rejected with `INVALID_ARGUMENT`; there are
 // no precedence rules.
@@ -53,7 +59,8 @@ import "sasha/common/public/field_value.proto";
 //   each, each pattern at most 2048 characters.
 // - `custom_fields`: at most 32 entries; keys 1-64 characters;
 //   `string_value` at most 1024 characters.
-// - `licensee` / `asset_source_id`: at most 256 characters each.
+// - `byline` / `licensee` / `asset_source_id`: at most 256 characters each.
+// - `purchase_url`: at most 2048 characters.
 // - A Record serialized without `c2pa_manifest_store` must not exceed
 //   64 KiB (the manifest store has its own 256 KiB limit).
 //
@@ -118,14 +125,20 @@ message Record {
 
   // Optional. Custom fields, keyed by a creator-chosen name.
   //
-  // Each key must be declared in the creator's record-access policy before it
-  // can be written, and the value kind supplied here must match the type
-  // declared for that key. A write naming a key that is undeclared, or that
-  // was declared and has since been withdrawn from writing, or supplying a
-  // mismatched kind, is rejected with `INVALID_ARGUMENT`; the rejection names
-  // the keys the creator may currently write. The declarations are maintained
-  // by SASHA on the creator's behalf, so a field is declared once and then
-  // carries the same type across all of the creator's Records.
+  // Keys are case-sensitive and matched exactly: `asset_id` and `Asset_Id`
+  // are two different keys. A key travels verbatim through every encoding;
+  // the proto3 JSON mapping and the REST API leave map keys as written and
+  // never convert them to camelCase. By convention keys are lower_snake_case,
+  // such as `asset_id`; the format itself is not checked, only the length.
+  //
+  // Each key must be declared for the creator before it can be written, and
+  // the value kind supplied here must match the type declared for that key.
+  // A write naming a key that is undeclared, or that was declared and has
+  // since been withdrawn from writing, or supplying a mismatched kind, is
+  // rejected with `INVALID_ARGUMENT`; the rejection names the keys the creator
+  // may currently write. The declarations are maintained by SASHA on the
+  // creator's behalf, so a field is declared once and then carries the same
+  // type across all of the creator's Records.
   //
   // A key can be withdrawn from writing, or redeclared with a different type,
   // after Records have already been written with it. Those Records are left
@@ -138,18 +151,21 @@ message Record {
   //
   // Custom fields are display/metadata only: they never participate in
   // distribution guidance evaluation, so they may be set under any
-  // `share_state`. Disclosure to other parties is governed by the same
-  // record-access policy.
+  // `share_state`. Each custom field is disclosed to other parties like any
+  // other Record field: to the creators the owner has granted it to, or to
+  // every creator that looks it up once the owner marks it public (see
+  // Visibility above).
   map<string, FieldValue> custom_fields = 10;
 
   // Optional. The signed C2PA manifest store persisted for the signature, as
   // serialized C2PA manifest-store (JUMBF) bytes.
   //
-  // Set it at commit (inside `CommitSignatureRequest.record`) or afterwards
-  // via `UpdateSignatureRecord` — either by replacing the whole `record` or
-  // by naming `record.c2pa_manifest_store` in the field mask. See
+  // Set it when the signature is registered, or afterwards via
+  // `UpdateSignatureRecord` — either by replacing the whole `record` or by
+  // naming `record.c2pa_manifest_store` in the field mask. See
   // `UpdateSignatureRecord` for the validation rules applied whenever a
-  // manifest store is stored. The media itself is never included.
+  // manifest store is stored. A surface that does not write this field says so
+  // in its own documentation. The media itself is never included.
   google.protobuf.BytesValue c2pa_manifest_store = 11;
 
   // Output only. The time the Record was first created. Ignored on write.

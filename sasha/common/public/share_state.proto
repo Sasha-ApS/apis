@@ -4,9 +4,9 @@ syntax = "proto3";
 
 package sasha.common.public;
 
-option java_package = "eu.sasha.common.pub";
 option java_multiple_files = true;
 option java_outer_classname = "ShareStateProto";
+option java_package = "eu.sasha.common.pub";
 
 // The creator-declared share state of a protected media item.
 //

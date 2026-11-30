@@ -4,9 +4,9 @@ syntax = "proto3";
 
 package sasha.common.public;
 
-option java_package = "eu.sasha.common.pub";
 option java_multiple_files = true;
 option java_outer_classname = "RecordFieldProto";
+option java_package = "eu.sasha.common.pub";
 
 // Identifies a core (strongly-typed) field of `sasha.common.public.Record`
 // for access-control and disclosure purposes.
@@ -17,14 +17,41 @@ option java_outer_classname = "RecordFieldProto";
 // fields (`Record.custom_fields`) are addressed by their string key, not this
 // enum.
 enum RecordField {
-  RECORD_FIELD_UNSPECIFIED          = 0;
-  RECORD_FIELD_SHARE_STATE          = 1;
+  // Default value; identifies no field.
+  RECORD_FIELD_UNSPECIFIED = 0;
+
+  // `Record.share_state`: the creator-declared share state of the media.
+  RECORD_FIELD_SHARE_STATE = 1;
+
+  // `Record.allowed_publish_urls`: the URL patterns the display URL of the
+  // media is allowed to match.
   RECORD_FIELD_ALLOWED_PUBLISH_URLS = 2;
-  RECORD_FIELD_ALLOWED_SOURCE_URLS  = 3;
-  RECORD_FIELD_ALLOWED_FROM         = 4;
-  RECORD_FIELD_ALLOWED_TO           = 5;
-  RECORD_FIELD_BYLINE               = 6;
-  RECORD_FIELD_PURCHASE_URL         = 7;
-  RECORD_FIELD_LICENSEE             = 8;
-  RECORD_FIELD_ASSET_SOURCE_ID      = 9;
+
+  // `Record.allowed_source_urls`: the URL patterns the storage/CDN address of
+  // the media bytes is allowed to match.
+  RECORD_FIELD_ALLOWED_SOURCE_URLS = 3;
+
+  // `Record.allowed_from`: the time before which the media is not allowed to
+  // be available.
+  RECORD_FIELD_ALLOWED_FROM = 4;
+
+  // `Record.allowed_to`: the time after which the media is not allowed to be
+  // available.
+  RECORD_FIELD_ALLOWED_TO = 5;
+
+  // `Record.byline`: the display text shown alongside the media, e.g. a
+  // photographer credit.
+  RECORD_FIELD_BYLINE = 6;
+
+  // `Record.purchase_url`: the URL where the media can be purchased or
+  // licensed.
+  RECORD_FIELD_PURCHASE_URL = 7;
+
+  // `Record.licensee`: the legal business name of the entity that has
+  // licensed the media.
+  RECORD_FIELD_LICENSEE = 8;
+
+  // `Record.asset_source_id`: the creator's own identifier for the media in
+  // their system.
+  RECORD_FIELD_ASSET_SOURCE_ID = 9;
 }
