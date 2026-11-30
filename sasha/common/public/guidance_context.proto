@@ -4,11 +4,11 @@ syntax = "proto3";
 
 package sasha.common.public;
 
-option java_package = "eu.sasha.common.pub";
+import "google/protobuf/wrappers.proto";
+
 option java_multiple_files = true;
 option java_outer_classname = "GuidanceContextProto";
-
-import "google/protobuf/wrappers.proto";
+option java_package = "eu.sasha.common.pub";
 
 // The context in which a media item was found, used to evaluate the found
 // signature's Record into distribution guidance.

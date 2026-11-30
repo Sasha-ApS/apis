@@ -1,36 +1,36 @@
 openapi: "3.1.0"
 info:
   title: SASHA Partner API
-  summary: Protect images with SASHA Signature
+  summary: Protect images and video with SASHA Signature
   description: |
-    This API allows protecting new images and checking if an image is already protected with SASHA Signature.
+    This API allows protecting images and video and checking if an image or a video is already protected with SASHA Signature.
 
     ## Authenticate with Client Credentials
 
     To authenticate with Client Credentials, you need to send a request to the
-    [`/oauth/token`](https://developer.sasha.eu/partner-api/api-reference/rest-api/get-token) endpoint.
+    [`/oauth/token`](https://developer.sasha.eu/partner-api/api-reference/rest/Authentication/#gettoken) endpoint.
 
     The server will authenticate the Partner and return an Access Token that can be used for making
     requests to the Signature endpoints.
 
-    ## Protect an image with SASHA Signature
+    ## Protect an image or a video with SASHA Signature
 
-    To protect an image with SASHA Signature, you need to send a request to the
-    [/signature/embed](https://developer.sasha.eu/partner-api/api-reference/rest-api/embed-signature) endpoint, providing
-    the image file or the URL to the image file.
+    To protect an image or a video with SASHA Signature, you need to send a request to the
+    [/signature/embed](https://developer.sasha.eu/partner-api/api-reference/rest/Embed/#embedsignature) endpoint, providing
+    the media file or the URL to the media file. Video is accepted by URL only.
 
     The server will return a Job object with the job ID and status. Once the job is complete,
-    the protected image file will be available at the `output_url` and the `signature_id` will be populated
-    representing the globally unique identifier of the protected image.
+    the protected file will be available at the `output_url` and the `signature_id` will be populated
+    representing the globally unique identifier of the protected image or video.
 
     Partners may poll for the job status using the `/jobs/{job_id}` endpoint or provide a `callback_url` in
     the request to receive notifications when the job is complete.
 
-    ## Check if an image is already protected with SASHA Signature
+    ## Check if an image or a video is already protected with SASHA Signature
 
-    To check if an image is already protected with SASHA Signature, you need to send a request to the
-    [/signature/lookup](https://developer.sasha.eu/partner-api/api-reference/rest-api/lookup-signature) endpoint, providing
-    the image file or the URL to the image file.
+    To check if an image or a video is already protected with SASHA Signature, you need to send a request to the
+    [/signature/lookup](https://developer.sasha.eu/partner-api/api-reference/rest/Lookup/#lookupsignature) endpoint, providing
+    the media file or the URL to the media file. Video is accepted by URL only.
 
     The server will return a Job object with the job ID and status. Once the job is complete,
     the Job object will contain the `signature_id` and `creator_id` fields if a SASHA Signature is found.
@@ -89,25 +89,30 @@ info:
     - `message` is always present. On a validation failure it is the first `details` entry's
       `description`, suffixed with ` (+N more)` when the request has more than one violation.
     - `request_id` mirrors the `SASHA-Request-ID` response header.
+    - `reason` is present when a failure other than a validation failure has a named cause,
+      such as `MEDIA_STAGING_FULL` on a `503` from Embed Signature or Lookup Signature. Each
+      value is documented on the `ErrorResponse` schema.
     - `details` is present on validation failures only, and lists at most 20 violations. Each
       entry names the offending `field` in request-body naming (`purchase_url`,
       `allowed_publish_urls[2]`, `custom_fields["asset_id"].string_value`), a machine-readable
       `reason`, and a human-readable `description` that never echoes the value you submitted.
 
-    Branch on `reason`, never on the text of `message` or `description`. The reason catalogue is
-    `REQUIRED`, `INVALID_TYPE`, `INVALID_FORMAT`, `UNSUPPORTED_SCHEME`, `FORBIDDEN_USERINFO`,
-    `FORBIDDEN_HOST`, `TOO_LONG`, `TOO_MANY`, `INVALID_CHARACTERS`, `UNKNOWN_VALUE`,
-    `NOT_ALLOWED_HERE`, `EXACTLY_ONE_REQUIRED`, `UNKNOWN_FIELD`, `EMPTY` and `INVALID_PATTERN`;
+    Branch on `reason` and `details[].reason`, never on the text of `message` or `description`.
+    The `details[].reason` catalogue is `REQUIRED`, `INVALID_TYPE`, `INVALID_FORMAT`,
+    `UNSUPPORTED_SCHEME`, `FORBIDDEN_USERINFO`, `FORBIDDEN_HOST`, `TOO_LONG`, `TOO_MANY`,
+    `INVALID_CHARACTERS`, `UNKNOWN_VALUE`, `OUT_OF_RANGE`, `NOT_ALLOWED_HERE`,
+    `EXACTLY_ONE_REQUIRED`, `UNKNOWN_FIELD`, `EMPTY` and `INVALID_PATTERN`;
     each value is documented on the `FieldViolation` schema. The set is closed, but it may be
     extended with new reasons — treat a `reason` you do not recognise as a generic validation
     failure rather than failing hard.
 
-    The `/oauth/token` endpoint is the exception: it returns the OAuth 2.0 error shape
-    (`error`, `error_description`, `error_uri`) defined by RFC 6749.
+    The `/oauth/token` endpoint is the exception: it returns the OAuth 2.0 error body that
+    RFC 6749 defines, with `error`, optional `error_description` and `error_uri`, and the same `request_id`.
+    Only its `413` response, for a request body too large to read, returns an `ErrorResponse`.
   contact:
     name: API Support
     email: support@sasha.eu
-  version: "1.4.0"
+  version: "1.7.0"
 
 externalDocs:
   description: SASHA Developer Portal
@@ -121,9 +126,9 @@ tags:
   - name: Authentication
     description: Authenticate Partner and get an Access Token
   - name: Embed
-    description: Embed a SASHA Signature into an image
+    description: Embed a SASHA Signature into an image or a video
   - name: Lookup
-    description: Check if a SASHA Signature is present in an image
+    description: Check if a SASHA Signature is present in an image or a video
   - name: Job
     description: Job management
   - name: Record
@@ -134,12 +139,13 @@ paths:
     post:
       tags:
         - Authentication
-      summary: Get Token
+      summary: Get an access token
       description: |
         Authenticate Partner and get an Access Token.
 
         The request should contain the Client ID and Client Secret passed as Basic Authentication credentials.
       operationId: GetToken
+      x-sasha-rpcs: [AuthenticateWithClientCredential]
       security:
         - BasicAuth: []
       requestBody:
@@ -160,7 +166,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/GetTokenResponse"
         "400":
-          description: Bad request
+          description: |
+            The request is malformed. `error` is `unsupported_grant_type` when `grant_type` names
+            a grant type other than `client_credentials`, and `invalid_request` for any other
+            problem, e.g. a missing `grant_type` or a body that cannot be parsed.
           headers:
             SASHA-Request-ID:
               $ref: "#/components/headers/SASHA-Request-ID"
@@ -169,7 +178,51 @@ paths:
               schema:
                 $ref: "#/components/schemas/AuthErrorResponse"
         "401":
-          description: Unauthorized
+          description: |
+            Client authentication failed, e.g. the `Authorization` header is missing, does not use
+            the `Basic` scheme, or does not hold both the Client ID and the Client Secret. `error`
+            is `invalid_client`.
+          headers:
+            SASHA-Request-ID:
+              $ref: "#/components/headers/SASHA-Request-ID"
+            WWW-Authenticate:
+              description: |
+                The authentication scheme the endpoint accepts. Always
+                `Basic realm="SASHA Partner API"`.
+              schema:
+                type: string
+              example: 'Basic realm="SASHA Partner API"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthErrorResponse"
+        "403":
+          description: |
+            The Client ID and Client Secret were not accepted: the client is unknown, the secret
+            does not match, or the client may not obtain an access token. `error` is
+            `unauthorized_client`.
+          headers:
+            SASHA-Request-ID:
+              $ref: "#/components/headers/SASHA-Request-ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthErrorResponse"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeResponse"
+        "500":
+          description: An unexpected error occurred on the server. `error` is `server_error`.
+          headers:
+            SASHA-Request-ID:
+              $ref: "#/components/headers/SASHA-Request-ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthErrorResponse"
+        "503":
+          description: |
+            The server is temporarily unable to issue an access token. `error` is `server_error`.
+            The request can be retried, preferably after a short wait.
           headers:
             SASHA-Request-ID:
               $ref: "#/components/headers/SASHA-Request-ID"
@@ -182,9 +235,10 @@ paths:
     post:
       tags:
         - Embed
-      summary: Embed Signature
-      description: Embed a SASHA Signature into the provided image file
+      summary: Protect an image
+      description: Embed a SASHA Signature into the provided image or video
       operationId: EmbedSignature
+      x-sasha-rpcs: [EmbedSignatureFromURL, EmbedSignatureFromData]
       externalDocs:
         description: Embed Signature
         url: https://developer.sasha.eu/partner-api/concepts/signature#embed-signature
@@ -230,14 +284,23 @@ paths:
           $ref: "#/components/responses/UnauthorizedResponse"
         "403":
           $ref: "#/components/responses/UnauthorizedResponse"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeResponse"
+        "429":
+          $ref: "#/components/responses/VideoJobsAtCapacityResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/SubmitUnavailableResponse"
 
   /signature/lookup:
     post:
       tags:
         - Lookup
-      summary: Lookup Signature
-      description: Check if the provided image contains SASHA Signature
+      summary: Check an image for a Signature
+      description: Check if the provided image or video contains a SASHA Signature
       operationId: LookupSignature
+      x-sasha-rpcs: [LookupSignatureFromURL, LookupSignatureFromData]
       externalDocs:
         description: Lookup Signature
         url: https://developer.sasha.eu/partner-api/concepts/signature#lookup-signature
@@ -278,14 +341,23 @@ paths:
           $ref: "#/components/responses/UnauthorizedResponse"
         "403":
           $ref: "#/components/responses/UnauthorizedResponse"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeResponse"
+        "429":
+          $ref: "#/components/responses/VideoJobsAtCapacityResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/SubmitUnavailableResponse"
 
   /jobs/{job_id}:
     get:
       tags:
         - Job
-      summary: Get Job
+      summary: Get a job
       description: Gets job information by its ID
       operationId: GetJob
+      x-sasha-rpcs: [GetJob]
       security:
         - BearerAuth: []
       parameters:
@@ -312,6 +384,8 @@ paths:
                   $ref: "#/components/examples/lookupJobPending"
                 embedJobCompleted:
                   $ref: "#/components/examples/embedJobCompleted"
+                embedVideoJobCompletedWithWarnings:
+                  $ref: "#/components/examples/embedVideoJobCompletedWithWarnings"
                 lookupJobCompleted:
                   $ref: "#/components/examples/lookupJobCompleted"
                 embedJobFailed:
@@ -326,16 +400,43 @@ paths:
           $ref: "#/components/responses/UnauthorizedResponse"
         "404":
           $ref: "#/components/responses/NotFoundResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
 
   /jobs:
     get:
       tags:
         - Job
-      summary: List Jobs
-      description: Lists all jobs
+      summary: List jobs
+      description: |
+        Lists your recent jobs, newest first, one page at a time.
+
+        Results are paginated. Page through with `page_token` until a response comes back
+        without `next_page_token`.
       operationId: ListJobs
+      x-sasha-rpcs: [ListJobs]
       security:
         - BearerAuth: []
+      parameters:
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+          description: |
+            Maximum number of jobs per page. At most 100; a larger value is clamped to 100.
+            When not specified or 0, uses 50.
+        - name: page_token
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Pagination cursor returned as `next_page_token` by a previous response. The token
+            is opaque. When not specified, the first page is returned.
       responses:
         "200":
           description: Successful operation
@@ -347,11 +448,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/ListJobsResponse"
         "400":
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/ListJobsBadRequestResponse"
         "401":
           $ref: "#/components/responses/UnauthorizedResponse"
         "403":
           $ref: "#/components/responses/UnauthorizedResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
 
   /signature/{signature_id}/record:
     parameters:
@@ -364,7 +469,7 @@ paths:
     put:
       tags:
         - Record
-      summary: Put Record
+      summary: Create or replace a Record
       description: |
         Create or fully replace the Record attached to a signature.
 
@@ -377,6 +482,7 @@ paths:
         Supports optimistic concurrency: pass the current `ETag` in an `If-Match` header to
         make the write conditional; a stale precondition returns `412 Precondition Failed`.
       operationId: PutSignatureRecord
+      x-sasha-rpcs: [UpdateSignatureRecord]
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       security:
@@ -418,10 +524,16 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "412":
           $ref: "#/components/responses/PreconditionFailedResponse"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
     patch:
       tags:
         - Record
-      summary: Patch Record
+      summary: Update Record fields
       description: |
         Partially update the Record attached to a signature using JSON Merge Patch (RFC 7386).
 
@@ -435,6 +547,7 @@ paths:
         Supports optimistic concurrency: pass the current `ETag` in an `If-Match` header to
         make the write conditional; a stale precondition returns `412 Precondition Failed`.
       operationId: PatchSignatureRecord
+      x-sasha-rpcs: [UpdateSignatureRecord]
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       security:
@@ -476,16 +589,24 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "412":
           $ref: "#/components/responses/PreconditionFailedResponse"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
     get:
       tags:
         - Record
-      summary: Get Record
+      summary: Get a Record
       description: |
         Get the Record attached to a signature.
 
-        Only the partner that registered the signature can read its Record; the full Record
-        is never returned via lookup.
+        Only the partner that registered the signature can read its Record here. A lookup
+        returns the full Record only to that same partner; any other partner receives at most
+        the fields the owner has disclosed to it.
       operationId: GetSignatureRecord
+      x-sasha-rpcs: [GetSignatureRecord]
       security:
         - BearerAuth: []
       responses:
@@ -511,10 +632,14 @@ paths:
           $ref: "#/components/responses/UnauthorizedResponse"
         "404":
           $ref: "#/components/responses/NotFoundResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
     delete:
       tags:
         - Record
-      summary: Delete Record
+      summary: Delete a Record
       description: |
         Delete the Record attached to a signature.
 
@@ -526,6 +651,7 @@ paths:
         Supports optimistic concurrency: pass the current `ETag` in an `If-Match` header to
         make the delete conditional; a stale precondition returns `412 Precondition Failed`.
       operationId: DeleteSignatureRecord
+      x-sasha-rpcs: [UpdateSignatureRecord]
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       security:
@@ -546,8 +672,21 @@ paths:
           $ref: "#/components/responses/UnauthorizedResponse"
         "404":
           $ref: "#/components/responses/NotFoundResponse"
+        "409":
+          description: The signature is revoked; its Record can no longer be modified.
+          headers:
+            SASHA-Request-ID:
+              $ref: "#/components/headers/SASHA-Request-ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "412":
           $ref: "#/components/responses/PreconditionFailedResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableResponse"
 
 components:
   securitySchemes:
@@ -557,7 +696,8 @@ components:
       description: |
         Base64-encoded string that contains the Client ID and Client Secret.
 
-        The Client ID and Client Secret must each be form-url-encoded.
+        Send the Client ID and Client Secret exactly as SASHA issued them. SASHA does not
+        URL-decode them, so do not URL-encode them.
 
         The field must have the format: `Authorization: Basic <base64-encoded client_id:client_secret>`
     BearerAuth:
@@ -575,7 +715,8 @@ components:
         returned by a prior read or write of this Record — the signature's current
         revision, e.g. `"5"`. When present, the write is applied only if the signature's
         revision still matches; a stale precondition is rejected with `412 Precondition
-        Failed` and nothing is modified. Omit for last-write-wins.
+        Failed` and nothing is modified. Omit for last-write-wins. A write to a revoked
+        signature is rejected with `409 Conflict` whether or not this header is sent.
       schema:
         type: string
       example: '"5"'
@@ -595,6 +736,14 @@ components:
       schema:
         type: string
       example: "8f14e45f-ceea-467a-9f0b-2b3a2c5a7d61"
+    Retry-After:
+      description: |
+        The number of seconds to wait before sending the request again. Sent with a `503`
+        whose `reason` is `MEDIA_STAGING_FULL`.
+      schema:
+        type: integer
+        minimum: 1
+      example: 30
   responses:
     PreconditionFailedResponse:
       description: |
@@ -634,6 +783,28 @@ components:
               $ref: "#/components/examples/recordValidationErrorMultipleViolations"
             embeddedRecordViolation:
               $ref: "#/components/examples/embedRecordValidationError"
+    ListJobsBadRequestResponse:
+      description: |
+        The request was rejected.
+
+        With `reason` `PAGE_TOKEN_INVALID`, `page_token` is malformed or was not returned as
+        `next_page_token`. Retrying with the same token does not help; start again without `page_token`.
+
+        A `page_size` that is not a whole number of 0 or more is also rejected with `400`.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            pageTokenInvalid:
+              summary: The page token is malformed or was not returned as next_page_token
+              value:
+                message: "page_token is not valid"
+                reason: "PAGE_TOKEN_INVALID"
+                request_id: "8f14e45f-ceea-467a-9f0b-2b3a2c5a7d61"
     UnauthorizedResponse:
       description: An authorization error has occurred.
       headers:
@@ -652,6 +823,78 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLargeResponse:
+      description: |
+        The request body is larger than the server accepts. A media file uploaded as
+        `multipart/form-data` that is too large is answered with `400` instead.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    VideoJobsAtCapacityResponse:
+      description: |
+        Sent only for a video submitted by URL: you already have as many video jobs in
+        progress as your account allows, so no job was created. Retry the request once one
+        of those jobs has finished.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalServerErrorResponse:
+      description: An unexpected error occurred on the server.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailableResponse:
+      description: |
+        The service is temporarily unable to handle the request. The request can be retried,
+        preferably after a short wait.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    SubmitUnavailableResponse:
+      description: |
+        The service is temporarily unable to handle the request.
+
+        With `reason` `MEDIA_STAGING_FULL`, SASHA is holding as much submitted media as it can
+        until jobs already accepted finish processing. The request itself is valid and no job
+        was created, so submitting the same request again cannot create a second job. Submit it
+        again once the number of seconds in the `Retry-After` header has passed.
+
+        Without a `reason`, the submit may already have been carried out, and the API does not
+        recognize a repeated submit as the same request: a retried submit can create a second
+        job, and for Embed Signature register a second Signature, which may be billed. Retry it
+        only if a duplicate job is acceptable.
+      headers:
+        SASHA-Request-ID:
+          $ref: "#/components/headers/SASHA-Request-ID"
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            mediaStagingFull:
+              summary: Too much submitted media is waiting to be processed
+              value:
+                message: "Too much media is waiting to be processed; retry after 30 seconds"
+                reason: "MEDIA_STAGING_FULL"
+                request_id: "8f14e45f-ceea-467a-9f0b-2b3a2c5a7d61"
 
   callbacks:
     jobStatusChanged:
@@ -667,8 +910,9 @@ components:
             ### Callback Payload Authentication
 
             To protect the payload of the callback from tampering in transit, SASHA provides a signature
-            of the request payload using the HMAC-SHA256 algorithm. The key for the HMAC-SHA256 algorithm
-            is the Callback Secret that the Partner receives from SASHA.
+            of the request payload using the HMAC-SHA256 algorithm. The Callback Secret that the Partner receives
+            from SASHA is a 64-character hex string; the key for the HMAC-SHA256 algorithm is the 32 bytes
+            it decodes to, not the hex characters themselves.
 
             The request signature is calculated over a few fields concatenated together:
 
@@ -707,7 +951,7 @@ components:
 
             Here is an example of how to validate the request signature for the request below:
 
-            - Callback Secret: `MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=`
+            - Callback Secret: `4f8a9b2c1d3e5f7081a2b3c4d5e6f7081928374655a6b7c8d9e0f1a2b3c4d5e6` (decode the hex to 32 bytes for the HMAC key)
             - Request method: `POST`
             - Request url: `https://your-app.com/callbacks/sasha-job-update`
             - Request id: `aa-b-c-d-ee`
@@ -718,7 +962,7 @@ components:
             POSThttps://your-app.com/callbacks/sasha-job-updateaa-b-c-d-ee{"job_id":"44cab986-0385-470a-8e5c-c657b0543d19","type":"embed-signature","status":"completed","output_url":"https://storage.sasha.eu/1420f12bb0e7a31104f90311d6e","output_url_expires_at":"2026-01-01T13:00:00.000Z","signature_id":"340558932877813735","creator_id":1,"created_at":"2026-01-01T12:00:00.000Z","updated_at":"2026-01-01T12:00:02.000Z"}
             ```
 
-            The request signature is `f3d43248aca374a88fc02bbf29711d02bea65a688f9d28cc19534caf1c5340eb`.
+            The request signature is `8c37da02969bcc8fc9392a1e4ffac332a0c7248df7301a2484f2d40d4822db2d`.
 
             ### Request Identification
 
@@ -739,7 +983,7 @@ components:
               schema:
                 type: string
                 examples:
-                  - "177F01DA-34F2-4318-9763-B73876FDD7FA"
+                  - "90d22015-6abb4a9a"
               description: |
                 Identifier of the Callback Secret that was used to sign this
                 callback request.
@@ -749,6 +993,9 @@ components:
                 your configured Callback Secrets was selected — either the one
                 you pinned via `callback_secret_id` on the original job, or the
                 one SASHA chose automatically when no ID was provided.
+
+                A job with a callback needs an enabled Callback Secret, so the
+                header names one of your Callback Secrets.
 
                 If you only have a single Callback Secret configured, you can
                 ignore this header.
@@ -760,7 +1007,7 @@ components:
               description: |
                 HMAC-SHA256 signature of the request payload.
 
-                See https://developer.sasha.eu/partner-api/api-reference/rest-api/job-status-changed-callback#callback-payload-authentication
+                See https://developer.sasha.eu/partner-api/api-reference/rest/Callbacks/#callback-payload-authentication
             - name: SASHA-Request-ID
               in: header
               required: true
@@ -799,7 +1046,7 @@ components:
       value:
         media_url: "https://example.com/image.jpg"
         media_mime_type: "image/jpeg"
-        callback_secret_id: "177F01DA-34F2-4318-9763-B73876FDD7FA"
+        callback_secret_id: "90d22015-6abb4a9a"
         callback_url: "https://your-app.com/callbacks/sasha-job-update"
     lookupRequestFromURLWithCallback:
       summary: Lookup Signature request from URL with callback
@@ -808,7 +1055,7 @@ components:
         media_mime_type: "image/jpeg"
         publish_url: "https://news.example.com/articles/123"
         source_url: "https://cdn.example.com/images/abc.jpg"
-        callback_secret_id: "177F01DA-34F2-4318-9763-B73876FDD7FA"
+        callback_secret_id: "90d22015-6abb4a9a"
         callback_url: "https://your-app.com/callbacks/sasha-job-update"
     embedJobPending:
       summary: Embed Signature job pending
@@ -853,6 +1100,20 @@ components:
         output_url: "https://storage.example.com/processed-image.jpg"
         output_url_expires_at: "2025-01-01T01:00:00Z"
         signature_id: "12345678901234567890"
+        created_at: "2025-01-01T00:00:00Z"
+        updated_at: "2025-01-01T00:00:00Z"
+    embedVideoJobCompletedWithWarnings:
+      summary: Embed Signature video job completed with a stream left out
+      value:
+        job_id: "job_12345"
+        type: "embed-signature"
+        status: "completed"
+        output_url: "https://storage.example.com/processed-video.mp4"
+        output_url_expires_at: "2025-01-01T01:00:00Z"
+        signature_id: "12345678901234567890"
+        warnings:
+          - code: "stream_not_preserved"
+            message: "Audio stream 2 (opus) could not be carried into the MP4 output and was left out."
         created_at: "2025-01-01T00:00:00Z"
         updated_at: "2025-01-01T00:00:00Z"
     lookupJobCompleted:
@@ -963,6 +1224,9 @@ components:
       # OAuth 2.0 Error Response
       # https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
       type: object
+      description: |
+        The error payload returned by the `/oauth/token` endpoint, in the OAuth 2.0 error shape
+        defined by RFC 6749. Branch on `error`.
       required:
         - error
       properties:
@@ -999,6 +1263,10 @@ components:
 
             # The requested scope is invalid, unknown, malformed, or exceeds the scope granted by the resource owner.
             - "invalid_scope"
+
+            # The server failed to handle the request, with HTTP 500 or 503. RFC 6749 defines this
+            # code for the authorization endpoint only; the token endpoint uses it for the same case.
+            - "server_error"
         error_description:
           type: string
           description: |
@@ -1009,6 +1277,14 @@ components:
           description: |
             A URI identifying a human-readable web page with information about the error, used to
             provide the client developer with additional information about the error.
+        request_id:
+          type: string
+          description: |
+            The identifier of the request that failed, mirroring the `SASHA-Request-ID`
+            response header. Quote it when contacting SASHA support: it is what joins your
+            call to the server-side logs.
+          examples:
+            - "8f14e45f-ceea-467a-9f0b-2b3a2c5a7d61"
 
     ErrorResponse:
       type: object
@@ -1017,8 +1293,8 @@ components:
       description: |
         The error payload returned by the Signature, Job and Record endpoints.
 
-        `message` is always present. `request_id` and `details` are added when available, so a
-        client that reads `message` only keeps working unchanged.
+        `message` is always present. `request_id`, `reason` and `details` are added when
+        available, so a client that reads `message` only keeps working unchanged.
       properties:
         message:
           type: string
@@ -1028,9 +1304,27 @@ components:
             On a validation failure this is the first `details` entry's `description`, suffixed
             with ` (+N more)` when the request has more than one violation. English, not
             localized, and the wording is not stable across releases — never parse or branch on
-            it; branch on `details[].reason` instead.
+            it; branch on `reason` or `details[].reason` instead.
           examples:
             - "purchase_url must use the https: protocol (+2 more)"
+        reason:
+          type: string
+          description: |
+            Machine-readable cause of a failure that is not a validation failure, when the API
+            names one. Absent when the failure has no named cause, and on validation failures,
+            whose causes are in `details[].reason`.
+
+            * `MEDIA_STAGING_FULL`: Sent with `503` by Embed Signature and Lookup Signature.
+              SASHA is holding as much submitted media as it can until jobs already accepted
+              finish processing. The request is valid and no job was created; submit it again
+              after the number of seconds in the `Retry-After` header.
+            * `PAGE_TOKEN_INVALID`: Sent with `400` by List Jobs. `page_token` is malformed or
+              was not returned as `next_page_token`. Start again without `page_token`.
+
+            New reasons may be added. Treat a `reason` you do not recognize as the general case
+            of the HTTP status it came with.
+          examples:
+            - "MEDIA_STAGING_FULL"
         request_id:
           type: string
           description: |
@@ -1081,6 +1375,7 @@ components:
             * `TOO_MANY`: The list or map holds more entries than the field allows
             * `INVALID_CHARACTERS`: The value contains characters the field does not accept, such as control characters
             * `UNKNOWN_VALUE`: The value is not one of the values the field defines, e.g. an unknown `share_state`
+            * `OUT_OF_RANGE`: The value is outside the range the field allows, e.g. a number below its minimum or above its maximum
             * `NOT_ALLOWED_HERE`: The field is well-formed but not allowed in this combination, e.g. a distribution field on a `private` Record
             * `EXACTLY_ONE_REQUIRED`: Exactly one of a group of mutually exclusive properties must be set, e.g. the typed value of a `custom_fields` entry
             * `UNKNOWN_FIELD`: The body carries a field the endpoint does not define — commonly a misspelling, or a camelCase spelling of a snake_case field
@@ -1100,6 +1395,7 @@ components:
             - "TOO_MANY"
             - "INVALID_CHARACTERS"
             - "UNKNOWN_VALUE"
+            - "OUT_OF_RANGE"
             - "NOT_ALLOWED_HERE"
             - "EXACTLY_ONE_REQUIRED"
             - "UNKNOWN_FIELD"
@@ -1119,12 +1415,11 @@ components:
             - "purchase_url must use the https: protocol"
 
     UnauthorizedResponse:
-      type: object
-      required:
-        - message
-      properties:
-        message:
-          type: string
+      description: |
+        The error payload of a request that was not authenticated or not authorized. It has the
+        same fields as `ErrorResponse`.
+      allOf:
+        - $ref: "#/components/schemas/ErrorResponse"
 
     GetTokenRequest:
       type: object
@@ -1191,6 +1486,14 @@ components:
             - `image/jpeg`
             - `image/png`
             - `image/webp`
+            - `video/mp4`
+            - `video/quicktime`
+            - `application/mxf`
+
+            The protected video keeps the input's container, MP4, MOV or MXF,
+            e.g. MXF for an XDCAM MXF input, and MOV with DNxHR video for a
+            ProRes MOV input; see the Supported Formats reference below for the
+            format table.
 
             For the most up-to-date list of supported formats and other
             media constraints, see the [Supported Formats reference](https://developer.sasha.eu/partner-api/api-reference/supported-formats).
@@ -1207,17 +1510,27 @@ components:
             a specific secret — useful while rotating secrets, or when different
             parts of your system verify callbacks with different keys.
 
-            If omitted, SASHA picks one of your enabled Callback Secrets
-            automatically. The Callback Secret that was actually used is always
+            The request is rejected with `400` when this ID names a Callback
+            Secret that is unknown or disabled. A request with a `callback_url`
+            is also rejected with `400` when the Partner has no enabled Callback
+            Secret.
+
+            If omitted, SASHA uses the oldest of your enabled Callback Secrets.
+            The Callback Secret that was actually used is
             returned in the `SASHA-Callback-Secret-ID` HTTP header on the
             callback request, so your endpoint can look up the matching signing
             key when validating the `SASHA-Request-Signature`.
           examples:
-            - "177F01DA-34F2-4318-9763-B73876FDD7FA"
+            - "90d22015-6abb4a9a"
         callback_url:
           type: string
           format: uri
-          description: Optional callback URL to receive job status notifications
+          description: |
+            Optional callback URL to receive job status notifications.
+
+            A job with a callback needs an enabled Callback Secret: the request
+            is rejected with `400` when the Partner has none. Create a Callback
+            Secret before you submit a job with a `callback_url`.
           examples:
             - "https://your-app.com/callbacks/sasha-job-update"
         record:
@@ -1253,17 +1566,27 @@ components:
             a specific secret — useful while rotating secrets, or when different
             parts of your system verify callbacks with different keys.
 
-            If omitted, SASHA picks one of your enabled Callback Secrets
-            automatically. The Callback Secret that was actually used is always
+            The request is rejected with `400` when this ID names a Callback
+            Secret that is unknown or disabled. A request with a `callback_url`
+            is also rejected with `400` when the Partner has no enabled Callback
+            Secret.
+
+            If omitted, SASHA uses the oldest of your enabled Callback Secrets.
+            The Callback Secret that was actually used is
             returned in the `SASHA-Callback-Secret-ID` HTTP header on the
             callback request, so your endpoint can look up the matching signing
             key when validating the `SASHA-Request-Signature`.
           examples:
-            - "177F01DA-34F2-4318-9763-B73876FDD7FA"
+            - "90d22015-6abb4a9a"
         callback_url:
           type: string
           format: uri
-          description: Optional callback URL to receive job status notifications
+          description: |
+            Optional callback URL to receive job status notifications.
+
+            A job with a callback needs an enabled Callback Secret: the request
+            is rejected with `400` when the Partner has none. Create a Callback
+            Secret before you submit a job with a `callback_url`.
           examples:
             - "https://your-app.com/callbacks/sasha-job-update"
         record:
@@ -1324,14 +1647,14 @@ components:
             - type: "null"
           description: |
             The Signature identifier (populated when job `status` is `completed`).
-            Will be `null` if no signature was found in the image.
+            Will be `null` if no signature was found in the media.
         creator_id:
           type: integer
           description: |
-            The Creator ID of the business entity that owns the found signature (populated when job
-            `status` is `completed`, `type` is `lookup-signature`, and a signature was found — that
-            is, exactly when `signature_id` is populated). A lookup never reports a signature
-            without its creator.
+            The CreatorID of the business entity that owns the signature in `signature_id`
+            (populated exactly when `signature_id` holds a value). For an `embed-signature` job,
+            this is the CreatorID of the Partner that submitted the job. For a `lookup-signature`
+            job, this is the CreatorID of the found signature's owner.
           format: uint32
           minimum: 0
           maximum: 4294967295
@@ -1348,12 +1671,24 @@ components:
           description: |
             A field-filtered Record for the found signature. Populated only when job `status` is
             `completed`, `type` is `lookup-signature`, an active signature was found, and the
-            partner is the owning creator (full Record) or has been granted access (granted fields
-            only). Absent for all other lookers and never present for revoked signatures.
+            partner either owns the signature or has at least one field disclosed to it by the owner.
+            The owning partner receives the full Record; any other partner receives only the fields
+            the owner has granted to it or marked public. Absent for a partner with no such field,
+            and never present for revoked signatures.
 
             Availability is time-bounded: the disclosed Record is retained for a limited window
             after completion, so it may be absent on jobs fetched later even though `guidance`
             remains. Use `GET /signature/{signature_id}/record` for durable read-back of a Record you own.
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobWarning"
+          description: |
+            What the job left out of its result, or where the result differs from the input, without
+            failing (only populated if job `status` is `completed` and `type` is `embed-signature`).
+            Empty or absent when there is nothing to report. The protected media was still produced;
+            each warning names what was left out or what differs from the input. A failed job reports
+            its cause in `error` instead.
         created_at:
           type: string
           format: date-time
@@ -1377,12 +1712,16 @@ components:
           type: string
           description: |
             Error codes:
-            * `failed_to_fetch_from_url`: There was an issue fetching image from the provided image URL
+            * `failed_to_fetch_from_url`: There was an issue fetching the media from the provided URL
             * `image_already_protected`: The image is already protected with SASHA Signature
             * `image_load_failed`: The image is not a valid image e.g. corrupted or invalid format
             * `image_too_large`: The image is too large to process
             * `image_too_small`: The image is too small to process
             * `internal`: An internal error occurred
+            * `media_load_failed`: The media could not be read from the URL, or the server hosting it does not support range requests
+            * `media_too_large`: The media exceeds the size limit
+            * `media_too_long`: The media exceeds the duration limit
+            * `unsupported_media_format`: The media is not in a supported format
           enum:
             - "failed_to_fetch_from_url"
             - "image_already_protected"
@@ -1390,11 +1729,37 @@ components:
             - "image_too_large"
             - "image_too_small"
             - "internal"
+            - "media_load_failed"
+            - "media_too_large"
+            - "media_too_long"
+            - "unsupported_media_format"
         message:
           type: string
           description: A developer-facing error message
           examples:
             - "Unsupported image format"
+
+    JobWarning:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: |
+            Warning codes. More codes may be added; treat an unknown code as a warning described by
+            `message` alone.
+            * `frame_count_differs`: A video stream of the output has a different number of frames than the input: frames were lost or repeated during protection. The protected video was produced. `message` names the stream and both frame counts. Returned for video jobs.
+            * `stream_not_preserved`: A stream of the input, e.g. an audio, subtitle or data stream or an additional video stream, could not be carried into the output and was left out. The protected video was produced. Returned for video jobs.
+          enum:
+            - "frame_count_differs"
+            - "stream_not_preserved"
+        message:
+          type: string
+          description: A developer-facing warning message that names what was left out or what differs.
+          examples:
+            - "Audio stream 2 (opus) could not be carried into the MP4 output and was left out."
 
     JobType:
       type: string
@@ -1403,13 +1768,13 @@ components:
         - "lookup-signature"
       description: |
         The type of the job:
-        * `embed-signature`: The job is to embed a SASHA Signature into an image
-        * `lookup-signature`: The job is to check if an image is already protected with SASHA Signature
+        * `embed-signature`: The job is to embed a SASHA Signature into an image or a video
+        * `lookup-signature`: The job is to check if an image or a video is already protected with SASHA Signature
 
     SignatureID:
       type: string
       description: |
-        The globally unique identifier of the SASHA Signature embedded into the image.
+        The globally unique identifier of the SASHA Signature embedded into the image or video.
 
         The SignatureID is an unsigned 64-bit integer.
 
@@ -1441,9 +1806,9 @@ components:
         A Record attaches creator-declared distribution intent and display metadata to a signature.
 
         A lookup always returns coarse `guidance` (evaluated server-side). It may additionally
-        return a field-filtered Record: the owning partner receives the full Record, a partner the
-        owner has granted access to receives only the granted fields, and all other lookers receive
-        no Record. The full Record is always readable by its owning partner via `GET /signature/{signature_id}/record`.
+        return a field-filtered Record: the owning partner receives the full Record, any other
+        partner receives only the fields the owner has granted to it or marked public, and a
+        partner with no such field receives no Record. The full Record is always readable by its owning partner via `GET /signature/{signature_id}/record`.
 
         Consistency rules (enforced on write):
         * `share_state` must be set
@@ -1563,8 +1928,10 @@ components:
           description: |
             Custom fields, keyed by a creator-chosen name. Custom fields are
             display/metadata only: they never participate in distribution guidance evaluation, so
-            they may be set under any share state. Disclosure to other parties is governed by the
-            creator's record-access policy (managed by SASHA on the creator's behalf).
+            they may be set under any share state. Each custom field is disclosed to other parties
+            like any other Record field: to the creators the owner has granted it to, or to every
+            looker once the owner marks it public. SASHA manages these settings on the creator's
+            behalf.
         created_at:
           type: string
           format: date-time
@@ -1681,6 +2048,9 @@ components:
             - `image/jpeg`
             - `image/png`
             - `image/webp`
+            - `video/mp4`
+            - `video/quicktime`
+            - `application/mxf`
 
             For the most up-to-date list of supported formats and other
             media constraints, see the [Supported Formats reference](https://developer.sasha.eu/partner-api/api-reference/supported-formats).
@@ -1697,17 +2067,27 @@ components:
             a specific secret — useful while rotating secrets, or when different
             parts of your system verify callbacks with different keys.
 
-            If omitted, SASHA picks one of your enabled Callback Secrets
-            automatically. The Callback Secret that was actually used is always
+            The request is rejected with `400` when this ID names a Callback
+            Secret that is unknown or disabled. A request with a `callback_url`
+            is also rejected with `400` when the Partner has no enabled Callback
+            Secret.
+
+            If omitted, SASHA uses the oldest of your enabled Callback Secrets.
+            The Callback Secret that was actually used is
             returned in the `SASHA-Callback-Secret-ID` HTTP header on the
             callback request, so your endpoint can look up the matching signing
             key when validating the `SASHA-Request-Signature`.
           examples:
-            - "177F01DA-34F2-4318-9763-B73876FDD7FA"
+            - "90d22015-6abb4a9a"
         callback_url:
           type: string
           format: uri
-          description: Optional callback URL to receive job status notifications
+          description: |
+            Optional callback URL to receive job status notifications.
+
+            A job with a callback needs an enabled Callback Secret: the request
+            is rejected with `400` when the Partner has none. Create a Callback
+            Secret before you submit a job with a `callback_url`.
           examples:
             - "https://your-app.com/callbacks/sasha-job-update"
 
@@ -1754,17 +2134,27 @@ components:
             a specific secret — useful while rotating secrets, or when different
             parts of your system verify callbacks with different keys.
 
-            If omitted, SASHA picks one of your enabled Callback Secrets
-            automatically. The Callback Secret that was actually used is always
+            The request is rejected with `400` when this ID names a Callback
+            Secret that is unknown or disabled. A request with a `callback_url`
+            is also rejected with `400` when the Partner has no enabled Callback
+            Secret.
+
+            If omitted, SASHA uses the oldest of your enabled Callback Secrets.
+            The Callback Secret that was actually used is
             returned in the `SASHA-Callback-Secret-ID` HTTP header on the
             callback request, so your endpoint can look up the matching signing
             key when validating the `SASHA-Request-Signature`.
           examples:
-            - "177F01DA-34F2-4318-9763-B73876FDD7FA"
+            - "90d22015-6abb4a9a"
         callback_url:
           type: string
           format: uri
-          description: Optional callback URL to receive job status notifications
+          description: |
+            Optional callback URL to receive job status notifications.
+
+            A job with a callback needs an enabled Callback Secret: the request
+            is rejected with `400` when the Partner has none. Create a Callback
+            Secret before you submit a job with a `callback_url`.
           examples:
             - "https://your-app.com/callbacks/sasha-job-update"
 
@@ -1785,4 +2175,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Job"
-          description: List of jobs
+          description: |
+            The jobs of this page: your recent jobs, each with its current status. Empty when
+            you have no recent jobs.
+
+            Jobs are ordered by `job_id` descending, which puts the most recently created jobs
+            first.
+
+            The list is not a snapshot. A job created during a walk can appear on a later page or
+            be missed. A job that stops being recent during a walk is left out of the pages after
+            that.
+        next_page_token:
+          type: string
+          description: |
+            Cursor for the next page, to be sent back as the `page_token` query parameter.
+
+            A page can hold fewer jobs than `page_size`, or none, and still have a next page.
+            When absent or empty, no further pages exist.
